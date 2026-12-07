@@ -1,11 +1,11 @@
 --[[
-	LITHIUM RIP OFF — Rivals
+	LITHIUM RIP OFF -- Rivals
 
 	Single-file LocalScript for Rivals. Drop it into StarterPlayerScripts or run it
 	with your loader. RightShift (PC) or the floating "lithium" button (mobile) opens
 	the menu; the button is draggable.
 
-	Tabs: Combat · Visuals · Player · Auto · World · Cosmetics · Config
+	Tabs: Combat - Visuals - Player - Auto - World - Cosmetics - Config
 
 	Shared settings are one table per node, so Skybox / Full Bright / Low GPU /
 	Rapid Fire are literally the same value in every tab that shows them.
@@ -26,16 +26,49 @@ local HttpService = game:GetService("HttpService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local LocalPlayer = Players.LocalPlayer
-local Camera = Workspace.CurrentCamera
 local IsMobile = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
 
+-- An executor can inject before the camera exists (mid-load, or a loading
+-- screen). Anything that touches Camera.CFrame at that moment throws, so every
+-- read goes through this and waits for the camera instead of dying.
+local Camera = Workspace.CurrentCamera
+if Camera == nil then
+	task.spawn(function()
+		while Workspace.CurrentCamera == nil do
+			task.wait(0.1)
+		end
+		Camera = Workspace.CurrentCamera
+	end)
+end
 Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
 	Camera = Workspace.CurrentCamera
 end)
 
+-- safe camera access for the engine
+local function cam()
+	if Camera == nil then
+		Camera = Workspace.CurrentCamera
+	end
+	return Camera
+end
+
 ------------------------------------------------------------------ tunables
-local FONT = Enum.Font.Montserrat
-local FONT_BOLD = Enum.Font.MontserratBold
+-- Montserrat is not in the Font enum. Reading an enum item that does not
+-- exist returns nil, and the very next `TextFont = nil` assignment throws --
+-- that is what stopped the script loading. Gotham is the same family and has
+-- been in the enum forever. Resolved defensively so a future rename cannot
+-- take the whole script down again.
+local function pickFont(names, fallback)
+	for _, name in ipairs(names) do
+		if Enum.Font[name] ~= nil then
+			return Enum.Font[name]
+		end
+	end
+	return Enum.Font[fallback] or Enum.Font.SourceSans
+end
+
+local FONT = pickFont({ "Gotham", "Montserrat", "SourceSans" }, "SourceSans")
+local FONT_BOLD = pickFont({ "GothamBold", "GothamSemibold", "MontserratBold", "SourceSansBold" }, "SourceSansBold")
 local EASE = Enum.EasingStyle
 local DIR = Enum.EasingDirection
 
@@ -1043,7 +1076,7 @@ function Widget:dropdown(text, path, opts)
 		Position = UDim2.new(1, -6, 0.5, 0),
 		Size = UDim2.fromOffset(12, 12),
 		Font = FONT,
-		Text = "▾",
+		Text = "v",
 		TextColor3 = C.muted,
 		TextSize = 12,
 		ZIndex = 6,
@@ -1412,7 +1445,7 @@ function UI.window(config)
 		BorderSizePixel = 0,
 		AutoButtonColor = false,
 		Font = FONT_BOLD,
-		Text = "✕",
+		Text = "x",
 		TextColor3 = C.text,
 		TextSize = 15,
 		ZIndex = 3,
@@ -1519,7 +1552,7 @@ function UI.window(config)
 			if item.path == "Player.Fly" and State.Get("Player.Fly") then
 				task.delay(0.6, function()
 					local attached = type(Player) == "table" and type(Player.ApplyFly) == "function" and Player.ApplyFly()
-					UI.notify(attached and "Fly on" or "Fly on — waiting for spawn", attached and "good" or "warn")
+					UI.notify(attached and "Fly on" or "Fly on -- waiting for spawn", attached and "good" or "warn")
 				end)
 			end
 		end)
@@ -1899,7 +1932,7 @@ function Core.partFor(character, mode)
 	local best, bestD = nil, math.huge
 	for _, part in ipairs({ head, torso, rootPart }) do
 		if part then
-			local d = (part.Position - Camera.CFrame.Position).Magnitude
+			local d = (part.Position - cam().CFrame.Position).Magnitude
 			if d < bestD then
 				best, bestD = part, d
 			end
@@ -1913,7 +1946,14 @@ end
 -- the shot still counts as clear, which matters because Rivals shoots from the
 -- viewmodel rather than from the camera.
 local rayParams = RaycastParams.new()
-rayParams.FilterType = Enum.RaycastFilterType.Exclude
+-- Exclude has existed forever; newer names like RaycastFilterType.Exclude are
+-- not present on every client, and a nil enum here takes the whole script down
+-- at load. Blacklist is the same filter, just the old spelling.
+if Enum.RaycastFilterType.Blacklist then
+	rayParams.FilterType = Enum.RaycastFilterType.Blacklist
+elseif Enum.RaycastFilterType.Exclude then
+	rayParams.FilterType = Enum.RaycastFilterType.Exclude
+end
 
 function Core.wallClear(fromPos, targetPart)
 	if not State.Get("Combat.WallCheck") then
@@ -1927,7 +1967,7 @@ function Core.wallClear(fromPos, targetPart)
 		table.insert(ignore, targetPart.Parent)
 	end
 	rayParams.FilterDescendantsInstances = ignore
-	local origin = fromPos or Camera.CFrame.Position
+	local origin = fromPos or cam().CFrame.Position
 	local ok, hit = pcall(function()
 		return Workspace:Raycast(origin, targetPart.Position - origin, rayParams)
 	end)
@@ -1947,7 +1987,7 @@ function Core.inFov(screenPos, fov)
 	if fov >= 360 then
 		return true
 	end
-	local viewport = Camera.ViewportSize
+	local viewport = cam().ViewportSize
 	local radius = (math.min(viewport.X, viewport.Y) / 2) * (fov / 180)
 	local dx = (screenPos.X or 0) - viewport.X / 2
 	local dy = (screenPos.Y or 0) - viewport.Y / 2
@@ -1972,8 +2012,8 @@ local function findTarget(mode)
 		fov = tonumber(State.Get("Combat.FOV")) or 120
 	end
 	local hitboxMode = State.Get("Combat.Hitbox")
-	local origin = Camera.CFrame.Position
-	local viewport = Camera.ViewportSize
+	local origin = cam().CFrame.Position
+	local viewport = cam().ViewportSize
 
 	for _, p in ipairs(Players:GetPlayers()) do
 		if p ~= LocalPlayer and Core.alive(p) and Core.isEnemy(p) then
@@ -1983,7 +2023,7 @@ local function findTarget(mode)
 				if distance <= maxDist and distance >= minDist then
 					local part = Core.partFor(p.Character, hitboxMode)
 					if part and Core.wallClear(origin, part) then
-						local screen = Camera:WorldToViewportPoint(part.Position)
+						local screen = cam():WorldToViewportPoint(part.Position)
 						-- 360 means "no FOV limit", so targets behind the camera
 						-- still count; anything narrower needs them on screen
 						local inView = fov >= 360 or (screen.Z > 0 and Core.inFov(screen, fov))
@@ -2128,7 +2168,7 @@ function Core.ShootAt(part)
 	if part == nil then
 		return false
 	end
-	local origin = Camera.CFrame.Position
+	local origin = cam().CFrame.Position
 	return fireRemote(origin, part.Position)
 end
 
@@ -2150,7 +2190,7 @@ local function predictionOffset(target)
 	if velocity.Magnitude < 4 then
 		return Vector3.zero
 	end
-	local travel = Core.dist(Camera.CFrame.Position, target.part.Position)
+	local travel = Core.dist(cam().CFrame.Position, target.part.Position)
 	local t = math.clamp(travel / math.max(velocity.Magnitude * 8, 1), 0, 0.25)
 	local mult = tonumber(State.Get("Combat.PredictionMult")) or 1.15
 	return velocity * (t * mult)
@@ -2179,8 +2219,8 @@ local function stepAimbot(dt)
 	if not target or not holdKeyDown() then
 		return
 	end
-	local goal = CFrame.lookAt(Camera.CFrame.Position, aimPoint(target))
-	Camera.CFrame = Camera.CFrame:Lerp(goal, smoothAlpha(dt))
+	local goal = CFrame.lookAt(cam().CFrame.Position, aimPoint(target))
+	cam().CFrame = cam().CFrame:Lerp(goal, smoothAlpha(dt))
 end
 
 Trove:bind(RunService.RenderStepped, function(dt)
@@ -2206,15 +2246,15 @@ local function stepRagebot(dt)
 		return
 	end
 	local mode = State.Get("Combat.RageMode") or "Orbit"
-	local origin = Camera.CFrame.Position
+	local origin = cam().CFrame.Position
 	local point = aimPoint(target)
 
 	if mode == "Orbit" then
 		rageAngle = rageAngle + dt * 6
 		local off = Vector3.new(math.cos(rageAngle) * 0.6, math.sin(rageAngle * 1.7) * 0.35, math.sin(rageAngle) * 0.6)
-		Camera.CFrame = CFrame.lookAt(origin, point + off)
+		cam().CFrame = CFrame.lookAt(origin, point + off)
 	elseif mode == "Snap" then
-		Camera.CFrame = CFrame.lookAt(origin, point)
+		cam().CFrame = CFrame.lookAt(origin, point)
 	else
 		local best, bestD = point, math.huge
 		for _, p in ipairs(Players:GetPlayers()) do
@@ -2231,7 +2271,7 @@ local function stepRagebot(dt)
 				end
 			end
 		end
-		Camera.CFrame = CFrame.lookAt(origin, best)
+		cam().CFrame = CFrame.lookAt(origin, best)
 	end
 end
 
@@ -2295,7 +2335,7 @@ Trove:bind(RunService.RenderStepped, function()
 		Core.Trigger.acquired = 0
 		return
 	end
-	local viewport = Camera.ViewportSize
+	local viewport = cam().ViewportSize
 	local dx = target.screen.X - viewport.X / 2
 	local dy = target.screen.Y - viewport.Y / 2
 	local radius = tonumber(State.Get("Combat.TriggerRadius")) or 8
@@ -2421,7 +2461,7 @@ local function tap()
 			return true
 		end
 	end
-	local viewport = Camera.ViewportSize
+	local viewport = cam().ViewportSize
 	clickAt(viewport.X / 2, viewport.Y / 2, true)
 	task.defer(function()
 		clickAt(viewport.X / 2, viewport.Y / 2, false)
@@ -2692,7 +2732,7 @@ local function drawItem(player, limit, origin, viewport)
 		return
 	end
 
-	local centre, onScreen = Camera:WorldToViewportPoint(rootPart.Position)
+	local centre, onScreen = cam():WorldToViewportPoint(rootPart.Position)
 	if not onScreen or centre.Z <= 0 then
 		if item then
 			hideAll(item)
@@ -2704,8 +2744,8 @@ local function drawItem(player, limit, origin, viewport)
 	pcall(function()
 		extents = char:GetExtentsSize().Y
 	end)
-	local topScreen = Camera:WorldToViewportPoint(rootPart.Position + Vector3.new(0, extents / 2, 0))
-	local bottomScreen = Camera:WorldToViewportPoint(rootPart.Position - Vector3.new(0, extents / 2, 0))
+	local topScreen = cam():WorldToViewportPoint(rootPart.Position + Vector3.new(0, extents / 2, 0))
+	local bottomScreen = cam():WorldToViewportPoint(rootPart.Position - Vector3.new(0, extents / 2, 0))
 	local height = math.abs(bottomScreen.Y - topScreen.Y)
 	if height < 6 then
 		height = 6
@@ -2874,8 +2914,8 @@ Trove:bind(RunService.RenderStepped, function(dt)
 			end
 			return
 		end
-		local origin = Camera.CFrame.Position
-		local viewport = Camera.ViewportSize
+		local origin = cam().CFrame.Position
+		local viewport = cam().ViewportSize
 		for _, player in ipairs(Players:GetPlayers()) do
 			drawItem(player, limit, origin, viewport)
 		end
@@ -2931,7 +2971,7 @@ Trove:bind(RunService.RenderStepped, function()
 		frameObj.Visible = false
 		return
 	end
-	local viewport = Camera.ViewportSize
+	local viewport = cam().ViewportSize
 	local radius = (math.min(viewport.X, viewport.Y) / 2) * (fov / 180)
 	frameObj.Visible = true
 	frameObj.Position = UDim2.fromOffset(viewport.X / 2, viewport.Y / 2)
@@ -3162,7 +3202,7 @@ local function applyLighting()
 		end)
 	end
 
-	local status = State.Get("World.Skybox") .. (fullBright and " · full bright" or "")
+	local status = State.Get("World.Skybox") .. (fullBright and " - full bright" or "")
 	local label = World.StatusLabel
 	if label then
 		label.Text = status
@@ -3190,7 +3230,10 @@ World.SetQuality = setQuality
 State.Bind("Visuals.LowGPU", function(on)
 	if on then
 		local ok = pcall(function()
-			settings().Rendering.QualityLevel = Enum.RenderingLevel.Low
+			-- RenderingLevel does not exist on mobile clients
+			if Enum.RenderingLevel and Enum.RenderingLevel.Low then
+				settings().Rendering.QualityLevel = Enum.RenderingLevel.Low
+			end
 		end)
 		if not ok then
 			pcall(function()
@@ -3210,7 +3253,9 @@ State.Bind("Visuals.LowGPU", function(on)
 		end)
 	else
 		pcall(function()
-			settings().Rendering.QualityLevel = Enum.RenderingLevel.Automatic
+			if Enum.RenderingLevel and Enum.RenderingLevel.Automatic then
+				settings().Rendering.QualityLevel = Enum.RenderingLevel.Automatic
+			end
 		end)
 		for inst, prev in pairs(LowGpu.applied) do
 			if inst and inst.Parent then
@@ -4073,7 +4118,7 @@ function Cosmetics.OpenWindow()
 	note.Position = UDim2.fromOffset(18, 32)
 	note.Size = UDim2.fromOffset(520, 18)
 	note.Font = FONT
-	note.Text = ready and ("Local preview only · " .. message) or ("Could not load cosmetics: " .. message)
+	note.Text = ready and ("Local preview only - " .. message) or ("Could not load cosmetics: " .. message)
 	note.TextSize = 11
 	note.TextColor3 = ready and C.muted or C.bad
 	note.TextXAlignment = Enum.TextXAlignment.Left
@@ -4086,7 +4131,7 @@ function Cosmetics.OpenWindow()
 	close.BorderSizePixel = 0
 	close.AutoButtonColor = false
 	close.Font = FONT_BOLD
-	close.Text = "✕"
+	close.Text = "x"
 	close.TextSize = 14
 	close.TextColor3 = C.text
 	close.Parent = panel
@@ -4099,7 +4144,7 @@ function Cosmetics.OpenWindow()
 	search.BackgroundColor3 = C.field
 	search.BorderSizePixel = 0
 	search.Font = FONT
-	search.PlaceholderText = "Search skins, wraps, charms…"
+	search.PlaceholderText = "Search skins, wraps, charms..."
 	search.PlaceholderColor3 = C.muted
 	search.Text = ""
 	search.TextSize = 12
@@ -4330,7 +4375,7 @@ function Cosmetics.OpenWindow()
 				end)
 				card.Activated:Connect(function()
 					if entry.kind ~= "Skins" then
-						UI.notify(entry.kind .. " preview selected — applying locally", "good")
+						UI.notify(entry.kind .. " preview selected -- applying locally", "good")
 					end
 					State.Set("Cosmetics.Skin", entry.key)
 					State.Set("Cosmetics.LastCategory", category)
@@ -4591,7 +4636,7 @@ local function nearestTarget()
 			local root = char:FindFirstChild("HumanoidRootPart")
 			if part and root then
 				local ok, screen, onScreen = pcall(function()
-					return Camera:WorldToViewportPoint(part.Position)
+					return cam():WorldToViewportPoint(part.Position)
 				end)
 				if ok and onScreen and screen.Z > 0 then
 					local score
@@ -5296,7 +5341,7 @@ A.missSince = nil
 A.target = nil
 A.lastPos = nil
 A.lastPosTime = 0
-A.readout = { weapon = "—", kind = "—", mode = "—", speed = 0, note = "" }
+A.readout = { weapon = "--", kind = "--", mode = "--", speed = 0, note = "" }
 
 local MELEE_WORDS = {
 	"knife", "katana", "sword", "scythe", "fist", "chainsaw", "bat", "saber",
@@ -5407,7 +5452,7 @@ end
 
 ------------------------------------------------------------------ observation
 local function weaponReadout(player)
-	local name, kind = nil, "—"
+	local name, kind = nil, "--"
 	local char = player.Character
 	local tool = char and char:FindFirstChildOfClass("Tool")
 	if tool then
@@ -5430,7 +5475,7 @@ local function weaponReadout(player)
 		end)
 	end
 	if type(name) ~= "string" or name == "" then
-		return "—", "—"
+		return "--", "--"
 	end
 	local lowered = string.lower(name)
 	for _, word in ipairs(MELEE_WORDS) do
@@ -5494,7 +5539,7 @@ local function step()
 		if now - A.missSince >= 4 and next(A.baseline) then
 			restoreAll()
 		end
-		A.readout.weapon, A.readout.kind, A.readout.mode = "—", "—", "—"
+		A.readout.weapon, A.readout.kind, A.readout.mode = "--", "--", "--"
 		A.readout.speed, A.readout.note = 0, "no target"
 		return
 	end
@@ -5554,14 +5599,14 @@ local function step()
 	changed = control("Combat.V2.VoidSpam", wantVoid) or changed
 	changed = control("Combat.V2.ShootInterval", wantInterval) or changed
 
-	local note = string.format("%s (%s) · %s · %dm/s", tostring(weapon), tostring(kind), tostring(mode), math.floor(speed))
+	local note = string.format("%s (%s) - %s - %dm/s", tostring(weapon), tostring(kind), tostring(mode), math.floor(speed))
 	A.readout.note = note
 
 	if changed then
 		A.lastChange = now
 		if cfg("Log", true) and now - A.lastNotice > 6 then
 			A.lastNotice = now
-			warn(string.format("[lithium] adaptive: %s holding %s (%s, %s) → hit %s, %s priority, shots %.2fs",
+			warn(string.format("[lithium] adaptive: %s holding %s (%s, %s) -> hit %s, %s priority, shots %.2fs",
 				target.player.Name, tostring(weapon), tostring(kind), tostring(mode),
 				tostring(wantHitPart), tostring(wantPriority), tonumber(wantInterval) or 0))
 		end
@@ -5652,7 +5697,7 @@ function UI.theme(index)
 	end
 	if UI.themeAnnounced ~= t.name then
 		UI.themeAnnounced = t.name
-		UI.notify("Theme · " .. t.name, "good")
+		UI.notify("Theme - " .. t.name, "good")
 	end
 end
 
@@ -5706,7 +5751,7 @@ function UI.widgets()
 		watermark.Visible = State.Get("Menu.Watermark") ~= false
 		local t = tonumber(State.Get("Menu.Theme")) or 1
 		local theme = THEMES[math.clamp(t, 1, #THEMES)] or THEMES[1]
-		watermark.Text = "LITHIUM RIP OFF · " .. theme.name
+		watermark.Text = "LITHIUM RIP OFF - " .. theme.name
 		watermark.TextColor3 = theme.accent
 	end
 
@@ -5716,7 +5761,7 @@ function UI.widgets()
 		for _, entry in ipairs(Keybinds.entries) do
 			local key = State.Get(entry.path)
 			if type(key) == "string" and key ~= "" and key ~= "None" then
-				table.insert(lines, entry.label .. "  ·  " .. key)
+				table.insert(lines, entry.label .. "  -  " .. key)
 			end
 		end
 		keys.Text = table.concat(lines, "\n")
@@ -5759,6 +5804,8 @@ Trove:bind(UserInputService.InputBegan, function(input, processed)
 	if UserInputService:GetFocusedTextBox() then
 		return
 	end
+	-- KeyCode can be Unknown, and Enum.KeyCode[name] can be nil for a keyboard
+	-- key we did not list, so every lookup below is guarded
 	local key = input.KeyCode ~= nil and input.KeyCode.Name or nil
 	if key == nil then
 		return
@@ -5776,7 +5823,7 @@ Trove:bind(UserInputService.InputBegan, function(input, processed)
 	for _, action in ipairs(ACTIONS) do
 		if State.Get(action.path) == key then
 			State.Toggle(action.toggle)
-			UI.notify((State.Get(action.toggle) and "on · " or "off · ") .. action.toggle, "good")
+			UI.notify((State.Get(action.toggle) and "on - " or "off - ") .. action.toggle, "good")
 		end
 	end
 	if State.Get("Keys.Clear") == key then
@@ -5819,7 +5866,7 @@ end
 function Search.open(entry)
 	if Window and Window.Select and entry and entry.tab then
 		Window.Select(entry.tab)
-		UI.notify("Jumped to " .. entry.label .. " · " .. entry.tab, "good")
+		UI.notify("Jumped to " .. entry.label .. " - " .. entry.tab, "good")
 	end
 end
 
@@ -6284,7 +6331,7 @@ local actions = {}
 
 function actions.fly()
 	local ok = type(Player) == "table" and type(Player.ApplyFly) == "function" and Player.ApplyFly()
-	UI.notify(ok and "Fly attached" or "Fly on — waiting for spawn", ok and "good" or "warn")
+	UI.notify(ok and "Fly attached" or "Fly on -- waiting for spawn", ok and "good" or "warn")
 end
 
 function actions.reset()
@@ -6358,7 +6405,7 @@ function actions.diag()
 	-- re-push every bound value so the readouts on screen match the store
 	State.Refresh()
 	local target = Core.Current
-	UI.notify(target and ("target · " .. tostring(target.player.Name)) or "no target locked", target and "good" or "warn")
+	UI.notify(target and ("target - " .. tostring(target.player.Name)) or "no target locked", target and "good" or "warn")
 end
 
 function actions.saveState()
@@ -6410,7 +6457,7 @@ function actions.cosPreview()
 	if ok then
 		State.Set("Cosmetics.Skin", key)
 	end
-	UI.notify(ok and ("previewing · " .. pick) or ("Preview failed: " .. tostring(reason)), ok and "good" or "bad")
+	UI.notify(ok and ("previewing - " .. pick) or ("Preview failed: " .. tostring(reason)), ok and "good" or "bad")
 end
 
 ------------------------------------------------------------------ build
@@ -6528,7 +6575,7 @@ function L.build()
 		Position = UDim2.fromOffset(14, 566),
 		Size = UDim2.fromOffset(24, 24),
 		BackgroundTransparency = 1,
-		Text = "⌕",
+		Text = "",
 		TextSize = 16,
 		Font = FONT_BOLD,
 		TextColor3 = Color3.fromRGB(130, 130, 140),
@@ -6539,7 +6586,7 @@ function L.build()
 		Position = UDim2.fromOffset(48, 566),
 		Size = UDim2.fromOffset(24, 24),
 		BackgroundTransparency = 1,
-		Text = "◐",
+		Text = "",
 		TextSize = 15,
 		Font = FONT_BOLD,
 		TextColor3 = Color3.fromRGB(130, 130, 140),
@@ -6550,7 +6597,7 @@ function L.build()
 		Position = UDim2.fromOffset(82, 566),
 		Size = UDim2.fromOffset(24, 24),
 		BackgroundTransparency = 1,
-		Text = "⚙",
+		Text = "SET",
 		TextSize = 15,
 		Font = FONT_BOLD,
 		TextColor3 = Color3.fromRGB(130, 130, 140),
@@ -6561,7 +6608,7 @@ function L.build()
 		Position = UDim2.fromOffset(156, 566),
 		Size = UDim2.fromOffset(24, 24),
 		BackgroundTransparency = 1,
-		Text = "✕",
+		Text = "x",
 		TextSize = 14,
 		Font = FONT_BOLD,
 		TextColor3 = Color3.fromRGB(150, 150, 160),
@@ -6583,7 +6630,7 @@ function L.build()
 		BackgroundColor3 = Color3.fromRGB(26, 26, 31),
 		BorderSizePixel = 0,
 		Font = FONT,
-		PlaceholderText = "search every control…",
+		PlaceholderText = "search every control...",
 		PlaceholderColor3 = Color3.fromRGB(110, 110, 120),
 		Text = "",
 		TextSize = 12,
@@ -6783,7 +6830,7 @@ function L.build()
 			Size = UDim2.fromScale(1, 1),
 			BackgroundTransparency = 1,
 			Font = FONT_BOLD,
-			Text = "✓",
+			Text = "*",
 			TextSize = 10,
 			TextColor3 = Color3.fromRGB(12, 12, 16),
 			Visible = on,
@@ -6960,7 +7007,7 @@ function L.build()
 			AutoButtonColor = false,
 		}, { corner(4), pad(6, 4, 0, 0) })
 		local function show(v)
-			btn.Text = tostring(v or "—") .. "    ▾"
+			btn.Text = tostring(v or "--") .. "    v"
 		end
 		refreshers[item] = show
 		show(getValue(item))
@@ -6976,7 +7023,7 @@ function L.build()
 				if ok and type(list) == "table" and #list > 0 then
 					item.o = list
 				else
-					item.o = { "—" }
+					item.o = { "--" }
 				end
 			end
 			openDropdown(item, btn)
@@ -7005,7 +7052,7 @@ function L.build()
 			BorderSizePixel = 0,
 			Font = FONT,
 			Text = tostring(getValue(item) or ""),
-			PlaceholderText = "…",
+			PlaceholderText = "...",
 			PlaceholderColor3 = Color3.fromRGB(110, 110, 120),
 			TextSize = 11,
 			TextColor3 = Color3.fromRGB(224, 224, 230),
@@ -7048,7 +7095,7 @@ function L.build()
 		})
 		local function hex(colour)
 			if type(colour) ~= "Color3" then
-				return "—"
+				return "--"
 			end
 			return string.format("#%02X%02X%02X", math.floor(colour.R * 255 + 0.5), math.floor(colour.G * 255 + 0.5), math.floor(colour.B * 255 + 0.5))
 		end
@@ -7252,7 +7299,7 @@ function L.build()
 			handles[2].Position = UDim2.fromScale(hi, 0.5)
 			band.Position = UDim2.fromScale(lo, 0)
 			band.Size = UDim2.fromScale(math.max(hi - lo, 0), 1)
-			readout.Text = fmt(lower) .. " – " .. fmt(upper)
+			readout.Text = fmt(lower) .. " - " .. fmt(upper)
 			caption.TextColor3 = Color3.fromRGB(160, 160, 172)
 		end
 
@@ -7368,7 +7415,7 @@ function L.build()
 				for _, target in ipairs(targets or {}) do
 					State.Set(target, entry.color)
 				end
-				UI.notify("accent · " .. tostring(entry.name), "good")
+				UI.notify("accent - " .. tostring(entry.name), "good")
 			end)
 			attachTip(button, entry.name)
 		end
@@ -7521,7 +7568,7 @@ function L.build()
 		end
 		Trove:bind(key.Activated, function()
 			shellMgr.waiting = { item = item, button = key }
-			key.Text = "…"
+			key.Text = "..."
 			key.TextColor3 = currentTheme.accent
 		end)
 		attachTip(r, item.d)
@@ -7609,7 +7656,7 @@ function L.build()
 		leftColumn.Size = UDim2.new(0.5, -5, 0, 0)
 		rightColumn.Position = UDim2.new(0.5, 5, 0, 0)
 		leftColumn.Position = UDim2.fromOffset(0, 0)
-		crumbs.Text = tab.group .. "  ›  " .. tab.n
+		crumbs.Text = tab.group .. "  >  " .. tab.n
 		for i, section in ipairs(tab.x) do
 			local column = (i % 2 == 1) and leftColumn or rightColumn
 			makeSection(section, column, i)
@@ -7709,7 +7756,7 @@ function L.build()
 						Size = UDim2.new(1, 0, 0, 34),
 						BackgroundTransparency = 1,
 						Font = FONT,
-						Text = entry.item.n .. "\n" .. entry.tab.group .. "  ›  " .. entry.tab.n .. "  ›  " .. entry.section.n,
+						Text = entry.item.n .. "\n" .. entry.tab.group .. "  >  " .. entry.tab.n .. "  >  " .. entry.section.n,
 						TextSize = 11,
 						TextColor3 = Color3.fromRGB(220, 220, 228),
 						TextXAlignment = Enum.TextXAlignment.Left,
@@ -7956,7 +8003,9 @@ function WSync.unload()
 	end)
 	pcall(function()
 		World.Apply()
-		World.SetQuality(Enum.RenderingLevel.Automatic)
+		if Enum.RenderingLevel and Enum.RenderingLevel.Automatic then
+			World.SetQuality(Enum.RenderingLevel.Automatic)
+		end
 	end)
 	if Core and Core.HitboxParts then
 		pcall(function()
@@ -7996,7 +8045,7 @@ do
 	aim:toggle("Silent Aim", "Combat.SilentAim", { tip = "Shots go to your target without moving the camera. Remote based, no hooks." })
 	aim:toggle("Hold To Aim", "Combat.AimHold", { tip = "Only aim while right or left mouse is held." })
 	aim:slider("Smoothness", "Combat.Smoothness", { min = 1, max = 20, step = 0.5, fmt = "%.1f" })
-	aim:slider("FOV", "Combat.FOV", { min = 0, max = 360, step = 1, fmt = "%d°" })
+	aim:slider("FOV", "Combat.FOV", { min = 0, max = 360, step = 1, fmt = "%ddeg" })
 	aim:dropdown("Hitbox", "Combat.Hitbox", { options = Options.Hitbox })
 	aim:slider("Max Distance", "Combat.MaxDistance", { min = 50, max = 2000, step = 25, fmt = "%d" })
 
@@ -8009,12 +8058,12 @@ do
 	-- movement lives one click away because it is the most-used non-combat
 	-- feature and people lose it inside the Player tab
 	local quickMove = tab:section("Movement", "right")
-	quickMove:toggle("Fly", "Player.Fly", { tip = "Same switch as Player → Movement. WASD/Space/Ctrl, or the thumbstick on mobile." })
+	quickMove:toggle("Fly", "Player.Fly", { tip = "Same switch as Player -> Movement. WASD/Space/Ctrl, or the thumbstick on mobile." })
 	quickMove:slider("Fly Speed", "Player.FlySpeed", { min = 10, max = 250, step = 5, fmt = "%d" })
 	quickMove:button("Re-apply Fly", function()
 		if Player and Player.ApplyFly then
 			local attached = Player.ApplyFly()
-			UI.notify(attached and "Fly attached" or "Fly on — waiting for spawn", attached and "good" or "warn")
+			UI.notify(attached and "Fly attached" or "Fly on -- waiting for spawn", attached and "good" or "warn")
 		end
 	end)
 	quickMove:label("Full movement set (noclip, infinite jump, no hands) is on the Player tab.")
@@ -8023,7 +8072,7 @@ do
 	rage:toggle("Ragebot", "Combat.Ragebot", { tip = "Takes over aiming. Which engine does the work is set below." })
 	rage:dropdown("Engine", "Combat.RageEngine", { options = Options.RageEngine, tip = "Orbit = camera ragebot. V2 = body/orbit control with void spam." })
 	rage:dropdown("Mode", "Combat.RageMode", { options = Options.RageMode })
-	rage:slider("Rage FOV", "Combat.RageFOV", { min = 30, max = 360, step = 5, fmt = "%d°" })
+	rage:slider("Rage FOV", "Combat.RageFOV", { min = 30, max = 360, step = 5, fmt = "%ddeg" })
 	rage:label("V2 has its own settings section below.")
 
 	local adaptive = tab:section("Adaptive Counter", "right")
@@ -8047,7 +8096,7 @@ do
 	task.spawn(function()
 		while readout.Parent do
 			local r = Adaptive and Adaptive.readout or {}
-			readout.Text = string.format("%s · %s\n%s", tostring(r.weapon or "—"), tostring(r.mode or "—"), tostring(r.note or "off"))
+			readout.Text = string.format("%s - %s\n%s", tostring(r.weapon or "--"), tostring(r.mode or "--"), tostring(r.note or "off"))
 			task.wait(0.25)
 		end
 	end)
@@ -8081,7 +8130,7 @@ do
 
 	local vis = tab:section("Target Visuals", "right")
 	vis:toggle("Highlight Target", "Combat.HighlightTarget")
-	vis:label("Highlight colour is shared with the FOV ring. Change it in Visuals ▸ Colours.")
+	vis:label("Highlight colour is shared with the FOV ring. Change it in Visuals > Colours.")
 
 	local actions = tab:section("Actions", "right")
 	actions:button("Disable All", function()
@@ -8118,7 +8167,7 @@ do
 	light:toggle("Full Bright", "Visuals.Light.FullBright")
 	light:slider("Time of Day", "Visuals.Light.TimeOfDay", { min = 0, max = 24, step = 0.5, fmt = "%.1fh" })
 	light:toggle("Atmosphere", "Visuals.Light.Atmosphere")
-	light:label("These controls are the same table the World tab edits — change either, both update.")
+	light:label("These controls are the same table the World tab edits -- change either, both update.")
 
 	local colours = tab:section("Colours", "right")
 	local swatchRow = Instance.new("Frame")
@@ -8175,7 +8224,7 @@ do
 	local tab = Window.Tab("Player")
 
 	local move = tab:section("Movement", "left")
-	move:toggle("Fly", "Player.Fly", { tip = "WASD + Space / Ctrl — on mobile the thumbstick plus jump button." })
+	move:toggle("Fly", "Player.Fly", { tip = "WASD + Space / Ctrl -- on mobile the thumbstick plus jump button." })
 	move:slider("Fly Speed", "Player.FlySpeed", { min = 10, max = 250, step = 5, fmt = "%d" })
 	move:toggle("Mobile Fly Assist", "Player.FlyMobile", { tip = "Use the on-screen jump button for vertical movement while flying." })
 	move:toggle("Infinite Jump", "Player.InfJump")
@@ -8210,12 +8259,12 @@ do
 	local tab = Window.Tab("Auto")
 
 	local perf = tab:section("Performance", "left")
-	perf:toggle("Low GPU", "Automation.LowGPU", { tip = "Shared with Visuals ▸ Draw Limits." })
-	perf:toggle("FPS Cap", "Automation.FpsCap", { tip = "Spins the render step to hold your target. Costs CPU — off by default." })
+	perf:toggle("Low GPU", "Automation.LowGPU", { tip = "Shared with Visuals > Draw Limits." })
+	perf:toggle("FPS Cap", "Automation.FpsCap", { tip = "Spins the render step to hold your target. Costs CPU -- off by default." })
 	perf:slider("FPS Target", "Automation.FpsTarget", { min = 30, max = 240, step = 1, fmt = "%d" })
 
 	local combat = tab:section("Combat", "left")
-	combat:toggle("Rapid Fire", "Automation.RapidFire", { tip = "Shared with Combat ▸ Rapid Fire." })
+	combat:toggle("Rapid Fire", "Automation.RapidFire", { tip = "Shared with Combat > Rapid Fire." })
 	combat:slider("Scan Interval", "Automation.ScanInterval", { min = 0.01, max = 0.5, step = 0.01, fmt = "%.2fs" })
 
 	local diag = tab:section("Diagnostics", "right")
@@ -8227,7 +8276,7 @@ do
 	fpsLabel.TextSize = 12
 	fpsLabel.TextColor3 = C.text
 	fpsLabel.TextXAlignment = Enum.TextXAlignment.Left
-	fpsLabel.Text = "fps —"
+	fpsLabel.Text = "fps --"
 	fpsLabel.Parent = diag.frame
 
 	local targetLabel = Instance.new("TextLabel")
@@ -8238,7 +8287,7 @@ do
 	targetLabel.TextSize = 12
 	targetLabel.TextColor3 = C.muted
 	targetLabel.TextXAlignment = Enum.TextXAlignment.Left
-	targetLabel.Text = "target —"
+	targetLabel.Text = "target --"
 	targetLabel.Parent = diag.frame
 
 	task.spawn(function()
@@ -8247,7 +8296,7 @@ do
 			frames = frames + 1
 			acc = acc + dt
 			if acc >= 0.5 then
-				fpsLabel.Text = string.format("fps %d   ·   frame %.1f ms", math.floor(frames / acc + 0.5), (acc / frames) * 1000)
+				fpsLabel.Text = string.format("fps %d   -   frame %.1f ms", math.floor(frames / acc + 0.5), (acc / frames) * 1000)
 				frames, acc = 0, 0
 			end
 		end)
@@ -8256,8 +8305,8 @@ do
 		while true do
 			task.wait(0.25)
 			local t = Core.Current
-					local route = Core.SilentMode and (" · silent " .. Core.SilentMode) or ""
-			targetLabel.Text = t and string.format("target %s · %dm · %s%s", t.player.Name, math.floor(t.distance), State.Get("Combat.Hitbox"), route) or ("target —" .. route)
+					local route = Core.SilentMode and (" - silent " .. Core.SilentMode) or ""
+			targetLabel.Text = t and string.format("target %s - %dm - %s%s", t.player.Name, math.floor(t.distance), State.Get("Combat.Hitbox"), route) or ("target --" .. route)
 		end
 	end)
 
@@ -8402,7 +8451,7 @@ do
 		local ok, reason = Profiles.Apply(name)
 		if ok then
 			State.Refresh()
-			UI.notify(name .. " applied · " .. tostring(reason), "good")
+			UI.notify(name .. " applied - " .. tostring(reason), "good")
 		else
 			UI.notify("Apply failed: " .. tostring(reason), "bad")
 		end
@@ -8449,7 +8498,7 @@ do
 		State.Refresh()
 		World.Apply()
 		State.Save()
-		UI.notify("Reset to defaults — reopen the menu", "good")
+		UI.notify("Reset to defaults -- reopen the menu", "good")
 	end, { danger = true })
 
 	local named = tab:section("Profile Name", "right")
@@ -8480,7 +8529,7 @@ do
 	named:label("Profiles store every combat, visual, world and player value.")
 
 	local about = tab:section("About", "right")
-	about:label("LITHIUM RIP OFF · Rivals build. Single-file LocalScript, ~shared state, no remote abuse.")
+	about:label("LITHIUM RIP OFF - Rivals build. Single-file LocalScript, ~shared state, no remote abuse.")
 	about:label("Everything client-sided: ESP uses Drawing (falls back to frames), world edits are Lighting only, cosmetics rebuild your own viewmodel.")
 	about:button("Unload", function()
 		WSync.unload()
@@ -8525,7 +8574,7 @@ task.spawn(function()
 	Window.Status.Text = ok and "ready" or "combat ready"
 end)
 
-UI.notify("Lithium loaded · " .. tostring(State.Get("Menu.Keybind")) .. " to toggle", "good")
+UI.notify("Lithium loaded - " .. tostring(State.Get("Menu.Keybind")) .. " to toggle", "good")
 
 -- boot: the Lithium shell is the menu, so build it last (after every tab has
 -- registered its paths) and leave the legacy panel closed.
